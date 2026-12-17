@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'react-toastify';
-import { PAKISTAN_CITIES } from '@/lib/constants';
+import { PAKISTAN_CITIES, getCityCoordinates } from '@/lib/constants';
+import { useAuth } from '@/context/AuthContext';
 
 // Dynamically import LeafletMap with ssr: false
 const LeafletMap = dynamic(() => import('@/components/LeafletMap'), {
@@ -26,6 +27,7 @@ const LeafletMap = dynamic(() => import('@/components/LeafletMap'), {
 });
 
 export default function ExploreMapPage() {
+  const { user, isLoading: authLoading } = useAuth();
   const [points, setPoints] = useState<HeatmapPoint[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -33,10 +35,27 @@ export default function ExploreMapPage() {
 
   // Filters
   const [selectedCity, setSelectedCity] = useState<string>('');
+  const [hasManuallyChangedCity, setHasManuallyChangedCity] = useState<boolean>(false);
   const [selectedDept, setSelectedDept] = useState<string>('');
   const [selectedCat, setSelectedCat] = useState<string>('');
   const [selectedStatus, setSelectedStatus] = useState<string>('All');
   const [selectedPoint, setSelectedPoint] = useState<HeatmapPoint | null>(null);
+
+  // Initial city focus applies only to logged-in citizens and municipal authorities
+  const isCityFocusedRole = user?.role === 'citizen' || user?.role === 'authority';
+  const userCityCoords = isCityFocusedRole ? getCityCoordinates(user?.city) : null;
+  const selectedCityCoords = selectedCity ? getCityCoordinates(selectedCity) : null;
+
+  const shouldFocusUserCity =
+    !authLoading && isCityFocusedRole && !!userCityCoords && !selectedCity && !hasManuallyChangedCity;
+
+  const mapCenter: [number, number] =
+    selectedCityCoords || (shouldFocusUserCity && userCityCoords) || [24.8607, 67.0011];
+
+  const shouldAutoFitBounds =
+    !authLoading &&
+    !shouldFocusUserCity &&
+    !selectedCityCoords;
 
   const fetchHeatmapData = async () => {
     setIsLoading(true);
@@ -125,7 +144,10 @@ export default function ExploreMapPage() {
             </label>
             <select
               value={selectedCity}
-              onChange={(e) => setSelectedCity(e.target.value)}
+              onChange={(e) => {
+                setSelectedCity(e.target.value);
+                setHasManuallyChangedCity(true);
+              }}
               className="w-full text-xs bg-background border border-input rounded-lg px-2.5 py-1.5 text-foreground outline-none"
             >
               <option value="">All Cities</option>
@@ -222,6 +244,9 @@ export default function ExploreMapPage() {
         <LeafletMap
           mode="heatmap"
           points={points}
+          center={mapCenter}
+          zoom={12}
+          autoFitBounds={shouldAutoFitBounds}
           height="600px"
           onMarkerClick={(p) => setSelectedPoint(p)}
         />

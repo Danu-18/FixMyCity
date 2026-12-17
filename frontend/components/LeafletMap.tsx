@@ -15,6 +15,7 @@ interface LeafletMapProps {
   zoom?: number;
   height?: string;
   onMarkerClick?: (point: HeatmapPoint) => void;
+  autoFitBounds?: boolean;
 }
 
 export default function LeafletMap({
@@ -26,6 +27,7 @@ export default function LeafletMap({
   zoom = 12,
   height = '500px',
   onMarkerClick,
+  autoFitBounds = true,
 }: LeafletMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
@@ -34,6 +36,14 @@ export default function LeafletMap({
   const pickerMarkerRef = useRef<any>(null);
   const onLocationSelectRef = useRef(onLocationSelect);
   const isInternalInteractionRef = useRef<boolean>(false);
+  const centerRef = useRef<[number, number]>(center);
+  const zoomRef = useRef<number>(zoom);
+  const pointsRef = useRef<HeatmapPoint[]>(points);
+  const autoFitBoundsRef = useRef<boolean>(autoFitBounds);
+  const activeLayerRef = useRef<'heatmap' | 'markers'>(
+    mode === 'heatmap' ? 'heatmap' : 'markers'
+  );
+  const lastViewKeyRef = useRef<string>('');
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [activeLayer, setActiveLayer] = useState<'heatmap' | 'markers'>(
     mode === 'heatmap' ? 'heatmap' : 'markers'
@@ -42,6 +52,23 @@ export default function LeafletMap({
   useEffect(() => {
     onLocationSelectRef.current = onLocationSelect;
   }, [onLocationSelect]);
+
+  useEffect(() => {
+    centerRef.current = center;
+    zoomRef.current = zoom;
+  }, [center, zoom]);
+
+  useEffect(() => {
+    pointsRef.current = points;
+  }, [points]);
+
+  useEffect(() => {
+    autoFitBoundsRef.current = autoFitBounds;
+  }, [autoFitBounds]);
+
+  useEffect(() => {
+    activeLayerRef.current = activeLayer;
+  }, [activeLayer]);
 
   useEffect(() => {
     async function initMap() {
@@ -69,11 +96,11 @@ export default function LeafletMap({
       if (!mapInstanceRef.current && mapContainerRef.current) {
         const initialCenter = selectedLocation
           ? [selectedLocation.lat, selectedLocation.lng]
-          : center;
+          : centerRef.current;
 
         const map = L.map(mapContainerRef.current, {
           center: initialCenter as [number, number],
-          zoom,
+          zoom: zoomRef.current,
           scrollWheelZoom: true,
           maxBounds: [
             PAKISTAN_BOUNDS.southWest,
@@ -82,6 +109,7 @@ export default function LeafletMap({
           maxBoundsViscosity: 1.0,
           minZoom: 5,
         });
+        lastViewKeyRef.current = `${initialCenter[0]},${initialCenter[1]},${zoomRef.current}`;
 
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
           attribution: '&copy; OpenStreetMap contributors',
@@ -118,7 +146,7 @@ export default function LeafletMap({
           map.setView([selectedLocation.lat, selectedLocation.lng], 14);
         }
       } else {
-        renderPoints(L);
+        renderPoints(L, autoFitBoundsRef.current);
       }
     }
 
@@ -133,14 +161,34 @@ export default function LeafletMap({
     };
   }, []);
 
-  // Update points when points or activeLayer change
+  // Update map center & zoom when center/zoom props change in heatmap or markers mode
+  useEffect(() => {
+    if (mapInstanceRef.current && (mode === 'heatmap' || mode === 'markers') && !autoFitBounds) {
+      const viewKey = `${center[0]},${center[1]},${zoom}`;
+      if (viewKey !== lastViewKeyRef.current) {
+        lastViewKeyRef.current = viewKey;
+        mapInstanceRef.current.setView(center, zoom, { animate: true });
+      }
+    }
+  }, [center[0], center[1], zoom, mode, autoFitBounds]);
+
+  // Update points when points or autoFitBounds change
   useEffect(() => {
     if (mapInstanceRef.current && (mode === 'heatmap' || mode === 'markers')) {
       import('leaflet').then((module) => {
-        renderPoints(module.default);
+        renderPoints(module.default, autoFitBounds);
       });
     }
-  }, [points, activeLayer, mode]);
+  }, [points, autoFitBounds, mode]);
+
+  // Re-render layer without resetting user's zoom when toggling heatmap/markers
+  useEffect(() => {
+    if (mapInstanceRef.current && (mode === 'heatmap' || mode === 'markers')) {
+      import('leaflet').then((module) => {
+        renderPoints(module.default, false);
+      });
+    }
+  }, [activeLayer]);
 
   // Update picker marker and fly to coordinates when selectedLocation changes externally
   useEffect(() => {
@@ -197,9 +245,12 @@ export default function LeafletMap({
     }
   };
 
-  const renderPoints = (L: any) => {
+  const renderPoints = (L: any, shouldFitBounds: boolean = autoFitBoundsRef.current) => {
     const map = mapInstanceRef.current;
     if (!map) return;
+
+    const currentPoints = pointsRef.current;
+    const currentLayer = activeLayerRef.current;
 
     // Clear existing markers
     if (markersGroupRef.current) {
@@ -212,11 +263,11 @@ export default function LeafletMap({
       heatLayerRef.current = null;
     }
 
-    if (!points || points.length === 0) return;
+    if (!currentPoints || currentPoints.length === 0) return;
 
-    if (activeLayer === 'heatmap') {
+    if (currentLayer === 'heatmap') {
       // Use L.heatLayer if available
-      const heatCoords = points.map((p) => [p.lat, p.lng, p.intensity || 0.6]);
+      const heatCoords = currentPoints.map((p) => [p.lat, p.lng, p.intensity || 0.6]);
 
       if (typeof (L as any).heatLayer === 'function') {
         const heat = (L as any).heatLayer(heatCoords, {
@@ -234,7 +285,7 @@ export default function LeafletMap({
         heatLayerRef.current = heat;
       } else {
         // Fallback: colored radial circles
-        points.forEach((p) => {
+        currentPoints.forEach((p) => {
           const color =
             p.priority === 'Urgent' ? '#ef4444' : p.priority === 'High' ? '#f97316' : '#3b82f6';
           const circle = L.circleMarker([p.lat, p.lng], {
@@ -255,7 +306,7 @@ export default function LeafletMap({
       }
     } else {
       // Regular / Marker Pins mode
-      points.forEach((p) => {
+      currentPoints.forEach((p) => {
         const marker = L.marker([p.lat, p.lng]).addTo(markersGroupRef.current);
 
         marker.on('click', () => {
@@ -294,9 +345,9 @@ export default function LeafletMap({
       });
     }
 
-    // Adjust view to fit points if available
-    if (points.length > 0) {
-      const group = new L.LatLngBounds(points.map((p) => [p.lat, p.lng]));
+    // Adjust view to fit points only when autoFitBounds is enabled
+    if (shouldFitBounds && currentPoints.length > 0) {
+      const group = new L.LatLngBounds(currentPoints.map((p) => [p.lat, p.lng]));
       map.fitBounds(group, { padding: [50, 50], maxZoom: 15 });
     }
   };

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-toastify';
 import Link from 'next/link';
+import { getCityCoordinates } from '@/lib/constants';
 
 // Dynamically import LeafletMap with ssr: false
 const LeafletMap = dynamic(() => import('@/components/LeafletMap'), {
@@ -31,17 +32,6 @@ const LeafletMap = dynamic(() => import('@/components/LeafletMap'), {
   ),
 });
 
-const CITY_COORDINATES: Record<string, [number, number]> = {
-  Karachi: [24.8607, 67.0011],
-  Lahore: [31.5204, 74.3587],
-  Islamabad: [33.6844, 73.0479],
-  Rawalpindi: [33.5651, 73.0169],
-  Faisalabad: [31.4504, 73.135],
-  Multan: [30.1575, 71.5249],
-  Peshawar: [34.0151, 71.5249],
-  Quetta: [30.1798, 66.975],
-};
-
 export default function AuthorityHeatmapPage() {
   const { user } = useAuth();
 
@@ -51,7 +41,8 @@ export default function AuthorityHeatmapPage() {
 
   const cityName = user?.city || 'Karachi';
   const deptName = user?.department?.department_name || 'Municipal Department';
-  const centerCoords = CITY_COORDINATES[cityName] || [24.8607, 67.0011];
+  const userCityCoords = getCityCoordinates(user?.city);
+  const centerCoords: [number, number] = userCityCoords || [24.8607, 67.0011];
 
   const loadHeatmap = async () => {
     if (!user) return;
@@ -108,6 +99,7 @@ export default function AuthorityHeatmapPage() {
           points={points}
           center={centerCoords}
           zoom={12}
+          autoFitBounds={!userCityCoords}
           height="550px"
           onMarkerClick={(pt) => setSelectedPoint(pt)}
         />
